@@ -111,7 +111,7 @@ td{padding:10px 14px;font-size:13.5px;vertical-align:middle}
 <div id="app">
   <aside>
     <div class="sh">
-      <div class="logo"><span class="gem">◈</span><span class="logo-t">Litho SEO <span style="font-size:10px;font-weight:400;color:var(--t3);font-family:var(--mono)">v4.6</span></span></div>
+      <div class="logo"><span class="gem">◈</span><span class="logo-t">Litho SEO <span style="font-size:10px;font-weight:400;color:var(--t3);font-family:var(--mono)">v4.7</span></span></div>
       <div class="sdot" id="sdot" title="Statut Shopify"></div>
     </div>
     <nav class="snav">
@@ -300,6 +300,7 @@ function rDash(){
     +'<button class="btn bp" onclick="nav(\'create\')">✦ Créer un article</button>'
     +'<button class="btn bs" onclick="nav(\'articles\')">◎ Articles</button>'
     +'<button class="btn bs" onclick="nav(\'connections\')">⚡ Connexions</button>'
+    +'<button class="btn bs" onclick="exportEtatDesLieux()">⬇ Exporter l\'état des lieux</button>'
     +'</div></div>'
     +'<div class="card"><div class="ct">Activité récente</div>'+rRecent()+'</div>';
   if(cfg)lDash();
@@ -2964,6 +2965,177 @@ async function exportObsidianFromCocon() {
   if (!data) { toast('Chargez d\'abord le cocon', 'err'); return; }
   toast('Génération de l\'export Obsidian…');
   await exportToObsidian(data.articles, data.pages, data.blogs);
+}
+
+
+// ─── EXPORT ÉTAT DES LIEUX (v4.7) ─────────────────────────────
+// Rassemble tout le contenu de la boutique dans un seul fichier JSON.
+// Lecture seule : aucune donnée client, aucune clé, rien n'est modifié.
+const EX_API='/admin/api/2024-01';
+const exWait=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function exReq(path){
+  // Shopify limite à ~2 requêtes/seconde : on réessaie en cas de refus temporaire
+  for(let i=0;i<5;i++){
+    try{const d=await sReq(path);await exWait(350);return d;}
+    catch(e){
+      if(/Proxy (429|5\d\d)/.test(e.message)&&i<4){await exWait(1500*(i+1));continue;}
+      throw e;
+    }
+  }
+}
+
+// Récupère toutes les lignes d'une liste, page par page (par identifiant croissant)
+async function exAll(path,key,onPage){
+  let all=[],since=0;
+  const sep=path.includes('?')?'&':'?';
+  while(true){
+    const d=await exReq(path+sep+'limit=250&since_id='+since);
+    const rows=d[key]||[];
+    all=all.concat(rows);
+    if(onPage)onPage(all.length);
+    if(rows.length<250)break;
+    since=rows[rows.length-1].id;
+  }
+  return all;
+}
+
+function exProgress(txt,done){
+  let box=document.getElementById('ex-box');
+  if(!box){
+    box=document.createElement('div');box.id='ex-box';
+    box.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999';
+    box.innerHTML='<div class="card" style="width:min(520px,92vw);max-height:80vh;overflow:auto;margin:0">'
+      +'<div class="ct">Export état des lieux</div>'
+      +'<div id="ex-log" style="font-size:13px;line-height:1.9"></div>'
+      +'<div id="ex-foot" style="margin-top:14px"></div></div>';
+    document.body.appendChild(box);
+  }
+  const log=document.getElementById('ex-log');
+  if(txt){
+    const id='ex-l-'+txt.split(' ')[0].replace(/[^a-zA-Z]/g,'');
+    let line=document.getElementById(id);
+    if(!line){line=document.createElement('div');line.id=id;log.appendChild(line);}
+    line.textContent=txt;
+  }
+  if(done){
+    document.getElementById('ex-foot').innerHTML='<button class="btn bp" onclick="document.getElementById(\'ex-box\').remove()">Fermer</button>';
+  }
+}
+
+async function exportEtatDesLieux(){
+  if(!S.has()){toast('Shopify non connecté','err');return;}
+  if(window._exRunning)return;
+  window._exRunning=true;
+  const out={
+    _meta:{outil:'Litho SEO Cockpit v4.7',date:new Date().toISOString(),domaine:S.get('site_domain')||'',note:'Lecture seule. Aucune donnée client.'},
+    erreurs:[]
+  };
+  // Chaque partie est indépendante : si l'une échoue, les autres sont quand même exportées
+  const part=async(label,fn)=>{
+    exProgress(label+' …');
+    try{const n=await fn();exProgress(label+' ✓ '+(n!==undefined?n:''));}
+    catch(e){out.erreurs.push({partie:label,erreur:e.message});exProgress(label+' ✗ '+e.message.slice(0,90));}
+  };
+
+  await part('Boutique',async()=>{
+    const d=await exReq(EX_API+'/shop.json?fields=name,domain,myshopify_domain,primary_locale,currency,plan_name,password_enabled,timezone');
+    out.boutique=d.shop||null;
+  });
+
+  await part('Produits',async()=>{
+    out.produits=await exAll(EX_API+'/products.json','products',n=>exProgress('Produits … '+n));
+    return out.produits.length;
+  });
+
+  await part('Collections',async()=>{
+    const c=await exAll(EX_API+'/custom_collections.json','custom_collections');
+    const s=await exAll(EX_API+'/smart_collections.json','smart_collections');
+    out.collections=c.map(x=>({...x,type:'manuelle'})).concat(s.map(x=>({...x,type:'automatique'})));
+    return out.collections.length;
+  });
+
+  await part('Liens produit-collection',async()=>{
+    const l=await exAll(EX_API+'/collects.json?fields=id,collection_id,product_id','collects');
+    out.produits_par_collection=l.map(x=>({collection_id:x.collection_id,product_id:x.product_id}));
+    return out.produits_par_collection.length;
+  });
+
+  await part('Pages',async()=>{
+    out.pages=await exAll(EX_API+'/pages.json','pages');
+    return out.pages.length;
+  });
+
+  await part('Blogs',async()=>{
+    const blogs=await exAll(EX_API+'/blogs.json','blogs');
+    out.blogs=[];let total=0;
+    for(const b of blogs){
+      const arts=await exAll(EX_API+'/blogs/'+b.id+'/articles.json','articles');
+      total+=arts.length;
+      exProgress('Blogs … '+out.blogs.length+'/'+blogs.length+' blogs, '+total+' articles');
+      out.blogs.push({id:b.id,title:b.title,handle:b.handle,tags:b.tags,articles:arts});
+    }
+    return blogs.length+' blogs, '+total+' articles';
+  });
+
+  await part('Redirections',async()=>{
+    out.redirections=await exAll(EX_API+'/redirects.json','redirects');
+    return out.redirections.length;
+  });
+
+  await part('Thèmes',async()=>{
+    const d=await exReq(EX_API+'/themes.json');
+    out.themes=(d.themes||[]).map(t=>({id:t.id,name:t.name,role:t.role,updated_at:t.updated_at}));
+    const main=out.themes.find(t=>t.role==='main');
+    if(!main)return out.themes.length+' (aucun thème principal)';
+    const a=await exReq(EX_API+'/themes/'+main.id+'/assets.json');
+    const keys=(a.assets||[]).map(x=>({key:x.key,size:x.size,updated_at:x.updated_at}));
+    out.theme_principal={id:main.id,name:main.name,fichiers:keys,modeles:{}};
+    // Contenu des modèles (fiches produit, articles, pages, collections) : c'est là que vivent les onglets
+    const wanted=keys.filter(k=>/^templates\/(product|article|blog|page|collection|index)[^/]*\.(json|liquid)$/.test(k.key));
+    let i=0;
+    for(const k of wanted){
+      i++;exProgress('Thèmes … modèle '+i+'/'+wanted.length);
+      try{
+        const r=await exReq(EX_API+'/themes/'+main.id+'/assets.json?asset[key]='+encodeURIComponent(k.key));
+        out.theme_principal.modeles[k.key]=(r.asset&&r.asset.value)||'';
+      }catch(e){out.erreurs.push({partie:'Modèle '+k.key,erreur:e.message});}
+    }
+    return out.themes.length+' thèmes, '+wanted.length+' modèles';
+  });
+
+  await part('Champs personnalisés',async()=>{
+    // Un appel par produit : c'est la partie la plus longue
+    const prods=out.produits||[];let i=0,n=0;
+    out.champs_produits={};
+    for(const p of prods){
+      i++;if(i%5===0||i===prods.length)exProgress('Champs personnalisés … '+i+'/'+prods.length);
+      try{
+        const r=await exReq(EX_API+'/products/'+p.id+'/metafields.json?limit=250');
+        const m=(r.metafields||[]).map(x=>({namespace:x.namespace,key:x.key,type:x.type,value:x.value}));
+        if(m.length){out.champs_produits[p.id]=m;n+=m.length;}
+      }catch(e){out.erreurs.push({partie:'Champs produit '+p.id,erreur:e.message});if(/Proxy 40[13]/.test(e.message))throw e;}
+    }
+    return n;
+  });
+
+  out._meta.resume={
+    produits:(out.produits||[]).length,
+    collections:(out.collections||[]).length,
+    pages:(out.pages||[]).length,
+    blogs:(out.blogs||[]).length,
+    articles:(out.blogs||[]).reduce((s,b)=>s+b.articles.length,0),
+    erreurs:out.erreurs.length
+  };
+
+  const blob=new Blob([JSON.stringify(out)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;a.download='etat-des-lieux-'+new Date().toISOString().slice(0,10)+'.json';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+  exProgress('Fichier téléchargé ('+(blob.size/1048576).toFixed(1)+' Mo)'+(out.erreurs.length?' — '+out.erreurs.length+' erreur(s) notée(s) dans le fichier':''),true);
+  window._exRunning=false;
 }
 
 document.querySelectorAll('.ni[data-p]').forEach(el=>el.addEventListener('click',()=>nav(el.dataset.p)));
