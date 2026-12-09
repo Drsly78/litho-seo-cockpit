@@ -111,7 +111,7 @@ td{padding:10px 14px;font-size:13.5px;vertical-align:middle}
 <div id="app">
   <aside>
     <div class="sh">
-      <div class="logo"><span class="gem">◈</span><span class="logo-t">Litho SEO <span style="font-size:10px;font-weight:400;color:var(--t3);font-family:var(--mono)">v4.7</span></span></div>
+      <div class="logo"><span class="gem">◈</span><span class="logo-t">Litho SEO <span style="font-size:10px;font-weight:400;color:var(--t3);font-family:var(--mono)">v4.8</span></span></div>
       <div class="sdot" id="sdot" title="Statut Shopify"></div>
     </div>
     <nav class="snav">
@@ -301,6 +301,7 @@ function rDash(){
     +'<button class="btn bs" onclick="nav(\'articles\')">◎ Articles</button>'
     +'<button class="btn bs" onclick="nav(\'connections\')">⚡ Connexions</button>'
     +'<button class="btn bs" onclick="exportEtatDesLieux()">⬇ Exporter l\'état des lieux</button>'
+    +'<button class="btn bs" onclick="exportDonneesSeo()">⬇ Exporter les données SEO</button>'
     +'</div></div>'
     +'<div class="card"><div class="ct">Activité récente</div>'+rRecent()+'</div>';
   if(cfg)lDash();
@@ -3136,6 +3137,207 @@ async function exportEtatDesLieux(){
   setTimeout(()=>URL.revokeObjectURL(url),5000);
   exProgress('Fichier téléchargé ('+(blob.size/1048576).toFixed(1)+' Mo)'+(out.erreurs.length?' — '+out.erreurs.length+' erreur(s) notée(s) dans le fichier':''),true);
   window._exRunning=false;
+}
+
+// ─── EXPORT DONNÉES SEO (v4.8) ────────────────────────────────
+// Interroge DataForSEO (volumes, idées de mots-clés, résultats Google) et la Search Console
+// pour une liste de mots-clés, puis télécharge le tout dans un fichier. Lecture seule.
+const SEO_MOTS_DEFAUT=[
+  'bracelet améthyste','bracelet amethyste','bracelet améthyste femme','bracelet améthyste homme',
+  'bracelet améthyste véritable','bracelet améthyste naturelle','bracelet améthyste vertus',
+  'bracelet améthyste signification','améthyste','améthyste vertus','améthyste pierre',
+  'améthyste signification','améthyste bienfaits','améthyste lithothérapie','améthyste chakra',
+  'améthyste sommeil','améthyste propriétés','pierre améthyste','purifier améthyste',
+  'recharger améthyste','améthyste signe astrologique','bracelet sommeil','bracelet anti stress',
+  'bracelet lithothérapie','bracelet pierre naturelle','bracelet pierre naturelle femme',
+  'pierre pour dormir','pierre anti stress','pierre sommeil'
+];
+
+// Appel DataForSEO qui remonte les erreurs et le coût réel
+async function seoDfs(endpoint,payload){
+  const login=S.get('dataforseo_login'),pass=S.get('dataforseo_pass');
+  if(!login||!pass)throw new Error('Identifiants DataForSEO non renseignés');
+  const r=await fetch('https://api.dataforseo.com'+endpoint,{
+    method:'POST',
+    headers:{'Authorization':'Basic '+btoa(login+':'+pass),'Content-Type':'application/json'},
+    body:JSON.stringify(payload)
+  });
+  if(!r.ok)throw new Error('DataForSEO '+r.status);
+  const d=await r.json();
+  if(d.status_code&&d.status_code>=40000)throw new Error('DataForSEO : '+d.status_message);
+  const t=(d.tasks||[])[0];
+  if(t&&t.status_code>=40000)throw new Error('DataForSEO : '+t.status_message);
+  return {cout:d.cost||0,resultat:(t&&t.result)||[]};
+}
+
+function seoLignes(){
+  const el=document.getElementById('seo-mots');
+  const vus=new Set(),out=[];
+  (el?el.value:'').split('\n').forEach(l=>{
+    const k=l.trim().toLowerCase().replace(/\s+/g,' ');
+    if(k&&k.length<=80&&!vus.has(k)){vus.add(k);out.push(k);}
+  });
+  return out;
+}
+
+function seoEstimation(){
+  const mots=seoLignes();
+  const nSerp=Math.min(parseInt(document.getElementById('seo-nserp').value,10)||0,mots.length);
+  const nIdees=Math.min(parseInt(document.getElementById('seo-nidees').value,10)||0,mots.length);
+  let c=0;
+  if(document.getElementById('seo-c-vol').checked&&mots.length)c+=0.075;
+  if(document.getElementById('seo-c-idees').checked)c+=nIdees*0.03;
+  if(document.getElementById('seo-c-serp').checked)c+=nSerp*0.003;
+  document.getElementById('seo-estim').textContent=mots.length+' mots-clés · coût DataForSEO estimé : environ '+c.toFixed(2).replace('.',',')+' $ (le coût réel sera affiché à la fin)';
+}
+
+function exportDonneesSeo(){
+  if(document.getElementById('seo-box'))return;
+  const box=document.createElement('div');box.id='seo-box';
+  box.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999';
+  const champ='width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--bd,#ccc);border-radius:6px;background:var(--bg,#fff);color:inherit;font:inherit';
+  box.innerHTML='<div class="card" style="width:min(620px,94vw);max-height:88vh;overflow:auto;margin:0">'
+    +'<div class="ct">Exporter les données SEO</div>'
+    +'<div id="seo-form">'
+    +'<p style="font-size:13px;margin:0 0 8px">Un mot-clé par ligne. Les premiers de la liste servent aux analyses détaillées.</p>'
+    +'<textarea id="seo-mots" rows="12" style="'+champ+';font-family:var(--mono,monospace);font-size:12px" oninput="seoEstimation()"></textarea>'
+    +'<div style="font-size:13px;line-height:2.1;margin-top:10px">'
+    +'<label style="display:block"><input type="checkbox" id="seo-c-vol" checked onchange="seoEstimation()"> Volumes de recherche de toute la liste</label>'
+    +'<label style="display:block"><input type="checkbox" id="seo-c-idees" checked onchange="seoEstimation()"> Idées de mots-clés à partir des <input id="seo-nidees" type="number" min="0" max="10" value="3" style="width:52px" oninput="seoEstimation()"> premiers</label>'
+    +'<label style="display:block"><input type="checkbox" id="seo-c-serp" checked onchange="seoEstimation()"> Résultats Google (qui est en tête) pour les <input id="seo-nserp" type="number" min="0" max="50" value="12" style="width:52px" oninput="seoEstimation()"> premiers</label>'
+    +'<label style="display:block"><input type="checkbox" id="seo-c-gsc" checked> Historique Search Console du site (16 mois, gratuit)</label>'
+    +'</div>'
+    +'<div id="seo-estim" style="font-size:12px;color:var(--t3,#777);margin:8px 0 14px"></div>'
+    +'<button class="btn bp" onclick="seoLancer()">Lancer l\'export</button> '
+    +'<button class="btn bs" onclick="document.getElementById(\'seo-box\').remove()">Annuler</button>'
+    +'</div>'
+    +'<div id="seo-log" style="font-size:13px;line-height:1.9"></div>'
+    +'<div id="seo-foot" style="margin-top:14px"></div></div>';
+  document.body.appendChild(box);
+  document.getElementById('seo-mots').value=SEO_MOTS_DEFAUT.join('\n');
+  seoEstimation();
+}
+
+function seoLog(id,txt){
+  const log=document.getElementById('seo-log');
+  let line=document.getElementById('seo-l-'+id);
+  if(!line){line=document.createElement('div');line.id='seo-l-'+id;log.appendChild(line);}
+  line.textContent=txt;
+}
+
+async function seoLancer(){
+  if(window._seoRunning)return;
+  window._seoRunning=true;
+  const mots=seoLignes();
+  const opt={
+    vol:document.getElementById('seo-c-vol').checked,
+    idees:document.getElementById('seo-c-idees').checked,
+    serp:document.getElementById('seo-c-serp').checked,
+    gsc:document.getElementById('seo-c-gsc').checked,
+    nIdees:Math.min(parseInt(document.getElementById('seo-nidees').value,10)||0,mots.length),
+    nSerp:Math.min(parseInt(document.getElementById('seo-nserp').value,10)||0,mots.length)
+  };
+  document.getElementById('seo-form').style.display='none';
+  const out={
+    _meta:{outil:'Litho SEO Cockpit v4.8',date:new Date().toISOString(),pays:'France',langue:'fr',note:'Lecture seule. Aucune donnée client.'},
+    mots_cles:mots,erreurs:[],cout_dataforseo_usd:0
+  };
+  const pause=ms=>new Promise(r=>setTimeout(r,ms));
+
+  try{
+    // 1. Volumes de recherche
+    if(opt.vol&&mots.length){
+      seoLog('vol','Volumes de recherche… en cours');
+      try{
+        const r=await seoDfs('/v3/keywords_data/google_ads/search_volume/live',[{keywords:mots.slice(0,1000),language_code:'fr',location_code:2250}]);
+        out.cout_dataforseo_usd+=r.cout;
+        out.volumes=r.resultat.map(x=>({mot:x.keyword,volume:x.search_volume,concurrence:x.competition,cpc:x.cpc,par_mois:(x.monthly_searches||[]).map(m=>({annee:m.year,mois:m.month,volume:m.search_volume}))}));
+        seoLog('vol','Volumes de recherche : '+out.volumes.length+' mots-clés ✓');
+      }catch(e){out.erreurs.push({partie:'volumes',message:e.message});seoLog('vol','Volumes de recherche : erreur ('+e.message+')');}
+    }
+
+    // 2. Idées de mots-clés
+    if(opt.idees&&opt.nIdees>0){
+      out.idees=[];
+      for(let i=0;i<opt.nIdees;i++){
+        seoLog('idees','Idées de mots-clés… '+(i+1)+'/'+opt.nIdees);
+        try{
+          const r=await seoDfs('/v3/dataforseo_labs/google/keyword_suggestions/live',[{keyword:mots[i],language_code:'fr',location_code:2250,limit:150,include_seed_keyword:true}]);
+          out.cout_dataforseo_usd+=r.cout;
+          const items=((r.resultat[0]||{}).items)||[];
+          out.idees.push({graine:mots[i],suggestions:items.map(x=>({mot:x.keyword,volume:x.keyword_info&&x.keyword_info.search_volume,concurrence:x.keyword_info&&x.keyword_info.competition_level,cpc:x.keyword_info&&x.keyword_info.cpc,difficulte:x.keyword_properties&&x.keyword_properties.keyword_difficulty,intention:x.search_intent_info&&x.search_intent_info.main_intent}))});
+        }catch(e){out.erreurs.push({partie:'idees',mot:mots[i],message:e.message});}
+        await pause(300);
+      }
+      seoLog('idees','Idées de mots-clés : '+out.idees.reduce((n,x)=>n+x.suggestions.length,0)+' suggestions ✓');
+    }
+
+    // 3. Résultats Google
+    if(opt.serp&&opt.nSerp>0){
+      out.resultats_google=[];
+      for(let i=0;i<opt.nSerp;i++){
+        seoLog('serp','Résultats Google… '+(i+1)+'/'+opt.nSerp);
+        try{
+          const r=await seoDfs('/v3/serp/google/organic/live/advanced',[{keyword:mots[i],language_code:'fr',location_code:2250,device:'mobile',os:'android',depth:10}]);
+          out.cout_dataforseo_usd+=r.cout;
+          const res=r.resultat[0]||{},items=res.items||[];
+          const questions=[];
+          items.filter(x=>x.type==='people_also_ask').forEach(x=>(x.items||[]).forEach(q=>{if(q.title)questions.push(q.title);}));
+          out.resultats_google.push({
+            mot:mots[i],
+            blocs_affiches:res.item_types||[],
+            organiques:items.filter(x=>x.type==='organic').map(x=>({rang:x.rank_group,position_ecran:x.rank_absolute,domaine:x.domain,url:x.url,titre:x.title,description:x.description})),
+            questions_frequentes:questions,
+            recherches_associees:items.filter(x=>x.type==='related_searches').reduce((a,x)=>a.concat(x.items||[]),[])
+          });
+        }catch(e){out.erreurs.push({partie:'resultats_google',mot:mots[i],message:e.message});}
+        await pause(300);
+      }
+      seoLog('serp','Résultats Google : '+out.resultats_google.length+' recherches ✓');
+    }
+
+    // 4. Search Console
+    if(opt.gsc){
+      seoLog('gsc','Search Console… en cours');
+      try{
+        const siteUrl=S.get('gsc_site_url');
+        if(!siteUrl)throw new Error('adresse du site Search Console non renseignée');
+        let token=S.get('google_access_token');
+        if(!token||!isGoogleTokenValid())token=await getServiceAccountToken(['https://www.googleapis.com/auth/webmasters.readonly']);
+        if(!token)throw new Error('connexion Google indisponible');
+        const fin=new Date().toISOString().slice(0,10);
+        const deb=new Date(Date.now()-486*24*60*60*1000).toISOString().slice(0,10);
+        const gsc=async body=>{
+          const r=await fetch('https://www.googleapis.com/webmasters/v3/sites/'+encodeURIComponent(siteUrl)+'/searchAnalytics/query',{
+            method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'},
+            body:JSON.stringify(Object.assign({startDate:deb,endDate:fin},body))
+          });
+          const d=await r.json();
+          if(d.error)throw new Error(d.error.message||('Search Console '+r.status));
+          return d.rows||[];
+        };
+        const ligne=(x,cles)=>{const o={};cles.forEach((c,i)=>o[c]=x.keys[i]);o.clics=x.clicks;o.impressions=x.impressions;o.ctr=x.ctr;o.position=x.position;return o;};
+        out.search_console={site:siteUrl,debut:deb,fin:fin};
+        out.search_console.par_requete_et_page=(await gsc({dimensions:['query','page'],rowLimit:5000})).map(x=>ligne(x,['requete','page']));
+        out.search_console.par_page=(await gsc({dimensions:['page'],rowLimit:1000})).map(x=>ligne(x,['page']));
+        out.search_console.par_jour=(await gsc({dimensions:['date'],rowLimit:1000})).map(x=>ligne(x,['date']));
+        seoLog('gsc','Search Console : '+out.search_console.par_requete_et_page.length+' lignes requête/page, '+out.search_console.par_jour.length+' jours ✓');
+      }catch(e){out.erreurs.push({partie:'search_console',message:e.message});seoLog('gsc','Search Console : erreur ('+e.message+')');}
+    }
+
+    out.cout_dataforseo_usd=Math.round(out.cout_dataforseo_usd*10000)/10000;
+    const blob=new Blob([JSON.stringify(out)],{type:'application/json'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download='donnees-seo-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
+    seoLog('fin','Terminé. Fichier téléchargé · coût DataForSEO réel : '+String(out.cout_dataforseo_usd).replace('.',',')+' $'+(out.erreurs.length?' · '+out.erreurs.length+' erreur(s), détaillées dans le fichier':''));
+  }catch(e){
+    seoLog('fin','Export interrompu : '+e.message);
+  }finally{
+    window._seoRunning=false;
+    document.getElementById('seo-foot').innerHTML='<button class="btn bp" onclick="document.getElementById(\'seo-box\').remove()">Fermer</button>';
+  }
 }
 
 document.querySelectorAll('.ni[data-p]').forEach(el=>el.addEventListener('click',()=>nav(el.dataset.p)));
