@@ -111,7 +111,7 @@ td{padding:10px 14px;font-size:13.5px;vertical-align:middle}
 <div id="app">
   <aside>
     <div class="sh">
-      <div class="logo"><span class="gem">◈</span><span class="logo-t">Litho SEO <span style="font-size:10px;font-weight:400;color:var(--t3);font-family:var(--mono)">v4.8.1</span></span></div>
+      <div class="logo"><span class="gem">◈</span><span class="logo-t">Litho SEO <span style="font-size:10px;font-weight:400;color:var(--t3);font-family:var(--mono)">v4.8.2</span></span></div>
       <div class="sdot" id="sdot" title="Statut Shopify"></div>
     </div>
     <nav class="snav">
@@ -3239,7 +3239,7 @@ async function seoLancer(){
   };
   document.getElementById('seo-form').style.display='none';
   const out={
-    _meta:{outil:'Litho SEO Cockpit v4.8',date:new Date().toISOString(),pays:'France',langue:'fr',note:'Lecture seule. Aucune donnée client.'},
+    _meta:{outil:'Litho SEO Cockpit v4.8.2',date:new Date().toISOString(),pays:'France',langue:'fr',resultats_google_appareil:'ordinateur',note:'Lecture seule. Aucune donnée client.'},
     mots_cles:mots,erreurs:[],cout_dataforseo_usd:0
   };
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -3286,7 +3286,7 @@ async function seoLancer(){
           out.resultats_google.push({
             mot:mots[i],
             blocs_affiches:res.item_types||[],
-            organiques:items.filter(x=>x.type==='organic').map(x=>({rang:x.rank_group,position_ecran:x.rank_absolute,domaine:x.domain,url:x.url,titre:x.title,description:x.description})),
+            organiques:items.filter(x=>x.type==='organic').map(x=>({rang:x.rank_group,position_ecran:x.rank_absolute,domaine:x.domain,site:x.website_name||'',fil:x.breadcrumb||'',url:x.url,titre:x.title,description:x.description})),
             questions_frequentes:questions,
             recherches_associees:items.filter(x=>x.type==='related_searches').reduce((a,x)=>a.concat(x.items||[]),[])
           });
